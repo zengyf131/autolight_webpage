@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoLight: Automating Scene Lighting from a Single Target Image</title>
+<meta name="description" content="AutoLight recovers editable, renderer-native lights that reproduce a single target image of a 3D scene.">
+<style>
+/* Noto Sans, self-hosted (SIL Open Font License 1.1, assets/fonts/NotoSans-OFL.txt): the Latin subset of Google Fonts'
+   variable font, weights 400-700 in one file */
+@font-face{font-family:"Noto Sans";font-style:normal;font-weight:400 700;font-display:swap;
+  src:url(assets/fonts/NotoSans-latin-var.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Noto Sans";font-style:italic;font-weight:400 700;font-display:swap;
+  src:url(assets/fonts/NotoSans-latin-italic-var.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{
+  --bg:#ffffff; --bg2:#f4f6f8; --line:#e1e6eb; --text:#1c2329; --mute:#5f6b76;
+  --accent:#87cefa; --accent2:#1f78b4; --on-accent:#0c2f44; --gap:8px;
+  --sans:"Noto Sans",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent2);text-decoration:none} a:hover{text-decoration:underline}
+sup{line-height:0}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.text{max-width:780px;margin:0 auto}
+section{padding:52px 0;border-top:1px solid var(--line)}
+section:last-of-type{padding-bottom:80px}
+h1,h2,h3{font-family:var(--sans);font-weight:700;margin:0;letter-spacing:-.005em}
+h3{font-weight:600}
+h2{font-size:30px;text-align:center;margin-bottom:22px}
+h3{font-size:19px}
+.lede{color:var(--mute);text-align:center;max-width:780px;margin:-10px auto 24px}
+nav.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.9);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav.top .wrap{display:flex;gap:18px;align-items:center;height:44px;overflow-x:auto;white-space:nowrap;font-size:14px}
+nav.top b{font-size:16px;font-weight:700;margin-right:auto;padding-right:16px}
+nav.top a{color:var(--mute)} nav.top a:hover{color:var(--text);text-decoration:none}
+/* header */
+header.hero{padding:44px 0 26px;text-align:center}
+header.hero h1{font-size:clamp(17px,2.7vw,33px);line-height:1.2;white-space:nowrap}
+.authors{margin:18px 0 2px;font-size:17px}
+.authors span{margin:0 10px;white-space:nowrap}
+.affil{color:var(--mute);font-size:14px}
+.affil span{margin:0 9px;white-space:nowrap}
+.venue{display:inline-block;margin-top:10px;font-size:13px;color:var(--accent2);border:1px solid #b8e0f7;border-radius:99px;padding:2px 12px}
+.links{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:99px;background:#eef2f5;color:var(--text);font-size:15px;border:1px solid #d8e0e7}
+.btn:hover{background:#e3e9ee;text-decoration:none}
+.btn svg{width:16px;height:16px;fill:currentColor}
+.btn svg.arxiv{width:19px;height:19px;margin:-2px -1px -2px -2px}
+.btn.off{opacity:.45;pointer-events:none}
+/* viewer */
+.cmp{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#000;user-select:none;touch-action:pan-y}
+.cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.cmp .top{clip-path:inset(0 0 0 var(--x,50%))}
+.cmp .bar{position:absolute;top:0;bottom:0;left:var(--x,50%);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6);pointer-events:none}
+.cmp .knob{position:absolute;top:50%;left:var(--x,50%);width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;background:rgba(17,18,20,.75);border:2px solid #fff;pointer-events:none;display:grid;place-items:center;color:#fff;font-size:14px}
+.cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+.tag{position:absolute;bottom:8px;padding:3px 9px;font-size:14px;background:rgba(0,0,0,.62);color:#fff;border-radius:3px;pointer-events:none;white-space:nowrap}
+.tag.l{left:8px} .tag.r{right:8px}
+.tile{position:relative;border-radius:5px;overflow:hidden;background:#000;min-height:0}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile .tag{left:6px;bottom:6px}
+/* every comparison keeps its side images (difference, other views, inputs) in a drawer over its right edge, closed at
+   first; sized in the comparison's own width (cqw) so it keeps its place at every window size */
+.cmp{container-type:inline-size}
+.drawer{position:absolute;top:50%;right:10px;z-index:4;width:24cqw;transform:translateY(-50%);transition:transform .28s ease}
+.drawer.closed{transform:translate(calc(100% + 10px),-50%)}
+.dtiles{display:grid;gap:6px;padding:6px;border-radius:9px;background:rgba(0,0,0,.5);backdrop-filter:blur(6px);box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.dtiles .tile{aspect-ratio:16/9}
+.cmp .dtiles .tag{max-width:none;white-space:nowrap}
+/* the pull tab: accent-filled like the pressed toggles, with a vertical label, so it reads as a control at first
+   glance */
+.dtab{position:absolute;top:50%;right:100%;transform:translateY(-50%);width:32px;padding:12px 0 14px;border:0;border-radius:9px 0 0 9px;
+  cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--on-accent);background:var(--accent);
+  box-shadow:-3px 0 12px rgba(0,0,0,.3);font:600 14px var(--sans)}
+.dtab:hover{background:#a4dafc}
+.dtab span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;letter-spacing:.02em}
+.dtab svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .28s}
+.drawer:not(.closed) .dtab svg{transform:rotate(180deg)}
+.drawer:not(.closed) .dtab span{display:none}
+/* in-image controls: left/right toggles at the bottom corners, metrics at the top right */
+.seg{position:absolute;bottom:12px;z-index:3;display:flex;gap:2px;padding:4px;border-radius:99px;background:rgba(0,0,0,.6);backdrop-filter:blur(6px)}
+.seg.l{left:12px} .seg.r{right:12px} .seg.t{top:12px;bottom:auto;left:50%;transform:translateX(-50%)}
+.seg .pill{border:0;color:#eef0f2;background:transparent;padding:6px 15px;font-size:15px;white-space:nowrap}
+.seg .pill:hover{color:#fff}
+.seg .pill[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.chip{position:absolute;top:12px;right:12px;z-index:3;pointer-events:none;max-width:calc(100% - 24px);padding:5px 12px;border-radius:7px;
+  background:rgba(0,0,0,.6);backdrop-filter:blur(6px);color:#fff;font-size:17px;font-variant-numeric:tabular-nums}
+.chip[hidden]{display:none}
+.tag small{display:block;font-size:15.5px;opacity:.95;font-variant-numeric:tabular-nums}
+.viewer.llm .cmp > .tag{font-size:16.5px;padding:5px 12px;bottom:12px;border-radius:5px}
+.viewer.llm .cmp > .tag.l{left:12px} .viewer.llm .cmp > .tag.r{right:12px}
+.cmp .tag{max-width:calc(50% - 16px);white-space:normal}
+.pill{font:14px var(--sans);padding:5px 13px;border-radius:99px;background:transparent;color:var(--mute);border:1px solid var(--line);cursor:pointer}
+.pill:hover{color:var(--text)}
+.pill[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.pill:disabled{opacity:.3;cursor:default}
+/* the strip scrolls sideways, which clips anything past its padding, so it carries the tray's whole inset: room for
+   the hover lift and shadow */
+.strip{display:flex;gap:8px;overflow-x:auto;padding:12px 10px 14px;justify-content:center}
+/* picker: a tinted tray under the figure; scenes as raised cards */
+.picker{width:fit-content;max-width:100%;margin:14px auto 0;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:0}
+#results{padding-bottom:48px}
+.tagline{font-style:italic;max-width:1180px;margin:6px auto 22px;text-align:center;font-size:clamp(16px,1.52vw,19px);
+  line-height:1.5;color:var(--text)}
+/* a group of scenes (Unreal Engine 5, SceneSmith rooms): its name as a caption over its cards */
+.grp{flex:0 0 auto;display:flex;flex-direction:column;gap:5px}
+.grp + .grp{margin-left:14px}
+.glab{margin:0 6px;padding-bottom:3px;border-bottom:1px solid #d3dbe2;color:var(--mute);font-size:12.5px;text-align:center;white-space:nowrap}
+.grow{display:flex;gap:8px}
+.strip button{flex:0 0 auto;width:112px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px;cursor:pointer;
+  color:var(--mute);font:12.5px var(--sans);box-shadow:0 1px 2px rgba(0,0,0,.06);transition:transform .12s,box-shadow .12s,opacity .12s;opacity:.82}
+.strip button:hover{transform:translateY(-2px);box-shadow:0 4px 10px rgba(0,0,0,.13);opacity:1}
+.strip button img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:5px;display:block}
+.strip button span{display:block;padding:3px 0 1px}
+.strip button[aria-pressed=true]{opacity:1;color:var(--text);border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.strip button small{display:block;font-size:11.5px;color:var(--mute);line-height:1.2}
+/* abstract, video, method */
+.abstract p{margin:0 0 12px;font-size:16.5px}
+.video{aspect-ratio:16/9;background:#000;border-radius:6px;overflow:hidden}
+.video video{width:100%;height:100%;display:block}
+.chapters{display:flex;gap:6px;justify-content:safe center;margin-top:12px;overflow-x:auto;padding-bottom:2px}
+.chapters button{flex:0 0 auto;white-space:nowrap;font:13px var(--sans);background:var(--bg2);border:1px solid var(--line);color:var(--mute);padding:4px 10px;border-radius:4px;cursor:pointer}
+.chapters button:hover{color:var(--text)}
+.chapters b{color:var(--accent2);font-weight:500;margin-right:6px}
+.pipe{margin:0}
+/* decoration, kept light: an accent bar under section headings, a soft shadow under the main images */
+.tagline strong{color:var(--text);font-weight:700}/* the intro as a headline between two hairlines */
+.tagline{position:relative;max-width:980px;padding:16px 32px;font-size:clamp(16px,1.65vw,20px);line-height:1.5;
+  text-wrap:balance;color:#2b343c}
+/* the two rules fade out at both ends, with a faint sky tint at their centres */
+.tagline::before,.tagline::after{content:"";position:absolute;left:0;right:0;height:1px;
+  background:linear-gradient(90deg,rgba(201,214,224,0),#c9d6e0 22%,var(--accent) 50%,#c9d6e0 78%,rgba(201,214,224,0))}
+.tagline::before{top:0} .tagline::after{bottom:0}h2::after{content:"";display:block;width:44px;height:3px;border-radius:2px;background:var(--accent);margin:12px auto 0}
+.cmp{box-shadow:0 8px 28px rgba(15,45,70,.14)}
+.step{background:#fff;border-top:3px solid var(--accent);box-shadow:0 2px 10px rgba(15,45,70,.06)}
+.step h3 em{margin-right:8px}
+.pipe img{width:100%;height:auto;display:block}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+.step{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:18px}
+.step h3{margin-bottom:6px} .step h3 em{font-style:normal;color:var(--accent2)}
+.step p{margin:0;color:#37414a;font-size:15px}
+/* extensions: one card per extension above the figure, naming both at once and choosing between them; the card of
+   the scene on show is the raised white one */
+.exts{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin:0 0 20px}
+.ext{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;background:var(--bg2);
+  border:1px solid var(--line);border-top:3px solid #d3dbe2;box-shadow:none;transition:box-shadow .12s,border-color .12s}
+.ext:hover{border-top-color:var(--accent)}
+.ext b{display:block;font-size:19px;font-weight:600;color:var(--text);margin-bottom:6px}
+.ext span{display:block;color:#37414a;font-size:15px;line-height:1.55}
+.ext[aria-pressed=true]{background:#fff;border-color:var(--accent);border-top-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 4px 14px rgba(15,45,70,.1)}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:22px}
+.summary div{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:12px 10px;text-align:center}
+.summary small{display:block;color:var(--mute);font-size:12.5px;margin-bottom:4px}
+.summary span{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+.summary em{font-style:normal;color:var(--accent2)}
+.sumhead{margin:26px 0 0;text-align:center;font-size:17px;font-weight:600}
+.sumhead em{font-style:normal;color:var(--accent2)}
+.sumhead + .summary{margin-top:12px}
+pre{background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:16px;overflow-x:auto;font-size:13.5px;line-height:1.5;color:#26303a}
+.code{position:relative}
+.code pre{margin:0;padding-right:56px}
+.copy{position:absolute;top:8px;right:8px;width:32px;height:32px;display:grid;place-items:center;padding:0;cursor:pointer;
+  background:var(--bg);color:var(--mute);border:1px solid var(--line);border-radius:6px}
+.copy:hover{color:var(--text);border-color:#c9d2da}
+.copy svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.copy.done{color:#1a7f37}
+@media (max-width:820px){
+  header.hero h1{white-space:normal;font-size:22px}
+  .seg{bottom:6px} .seg.l{left:6px} .seg.r{right:6px} .seg.t{top:6px}
+  .seg{padding:3px} .seg .pill{padding:4px 9px;font-size:12.5px}
+  .chip{top:6px;right:6px;font-size:13px;padding:3px 8px}
+  .tag small{font-size:12.5px}
+  .viewer.llm .cmp > .tag{font-size:13px;padding:3px 8px;bottom:6px} .viewer.llm .cmp > .tag.l{left:6px} .viewer.llm .cmp > .tag.r{right:6px}
+  .drawer{right:6px;width:30cqw} .drawer.closed{transform:translate(calc(100% + 6px),-50%)}
+  .dtiles{gap:4px;padding:4px} .dtiles .tag{font-size:10.5px;padding:1px 5px;left:4px;bottom:4px}
+  .dtab{width:26px;padding:14px 0} .dtab span{display:none}
+  .steps,.exts{grid-template-columns:1fr}
+  .summary{grid-template-columns:repeat(2,1fr)}
+  section{padding:40px 0} h2{font-size:25px}
+  .strip{justify-content:flex-start}
+}
+</style>
+</head>
+<body>
+
+<nav class="top"><div class="wrap">
+  <b>AutoLight</b>
+  <a href="#abstract">Abstract</a><a href="#video">Video</a><a href="#method">Method</a>
+  <a href="#agent">vs. LLM agent</a><a href="#extensions">Extensions</a><a href="#bibtex">BibTeX</a>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <h1>AutoLight: Automating Scene Lighting from a Single Target Image</h1>
+  <div class="authors">
+    <span><a href="https://yunfan.zone/">Yunfan Zeng</a><sup>1</sup></span>
+    <span>Luyan Cao<sup>2</sup></span>
+    <span>Yiting Lin<sup>3</sup></span>
+    <span>Tuo Chen<sup>4</sup></span>
+    <span><a href="https://yank.ai/">Kai Yan</a><sup>2</sup></span>
+    <span><a href="https://www.cse.ust.hk/~psander/">Pedro V. Sander</a><sup>1</sup></span>
+    <span><a href="https://kuiwuchn.github.io/">Kui Wu</a><sup>2</sup></span>
+  </div>
+  <div class="affil">
+    <span><sup>1</sup>The Hong Kong University of Science and Technology</span>
+    <span><sup>2</sup>LIGHTSPEED</span>
+    <span><sup>3</sup>Huazhong University of Science and Technology</span>
+    <span><sup>4</sup>Tsinghua University</span>
+  </div>
+  <div class="venue">arXiv preprint &middot; 2026</div>
+  <div class="links">
+    <a class="btn" href="assets/autolight.pdf"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6zM14 3v5h5"/></svg>Paper (PDF, 22 MB)</a>
+    <a class="btn" href="https://arxiv.org/abs/2612.12511"><!-- arXiv icon: Simple Icons (CC0), simple-icons/icons/arxiv.svg -->
+      <svg class="arxiv" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.8423 0a1.0037 1.0037 0 0 0-.922.6078c-.1536.3687-.0438.6275.2938 1.1113l6.9185 8.3597-1.0223 1.1058a1.0393 1.0393 0 0 0 .003 1.4229l1.2292 1.3135-5.4391 6.4444c-.2803.299-.4538.823-.2971 1.1986a1.0253 1.0253 0 0 0 .9585.635.9133.9133 0 0 0 .6891-.3405l5.783-6.126 7.4902 8.0051a.8527.8527 0 0 0 .6835.2597.9575.9575 0 0 0 .8777-.6138c.1577-.377-.017-.7502-.306-1.1407l-7.0518-8.3418 1.0632-1.13a.9626.9626 0 0 0 .0089-1.3165L4.6336.4639s-.3733-.4535-.768-.463zm0 .272h.0166c.2179.0052.4874.2715.5644.3639l.005.006.0052.0055 10.169 10.9905a.6915.6915 0 0 1-.0072.945l-1.0666 1.133-1.4982-1.7724-8.5994-10.39c-.3286-.472-.352-.6183-.2592-.841a.7307.7307 0 0 1 .6704-.4401Zm14.341 1.5701a.877.877 0 0 0-.6554.2418l-5.6962 6.1584 1.6944 1.8319 5.3089-6.5138c.3251-.4335.479-.6603.3247-1.0292a1.1205 1.1205 0 0 0-.9763-.689zm-7.6557 12.2823 1.3186 1.4135-5.7864 6.1295a.6494.6494 0 0 1-.4959.26.7516.7516 0 0 1-.706-.4669c-.1119-.2682.0359-.6864.2442-.9083l.0051-.0055.0047-.0055z"/></svg>arXiv</a>
+  </div>
+</div></header>
+
+<!-- RESULTS (first), after one line saying what the page shows -->
+<p class="tagline wrap">AutoLight automates scene lighting:<br>given an <strong>unlit scene</strong> and a <strong>generated
+  target image</strong>, it recovers <strong>native scene lights</strong> in minutes.</p>
+<div class="wrap" id="results"></div>
+
+<section id="abstract"><div class="wrap text abstract">
+  <h2>Abstract</h2>
+  <p>Lighting a 3D scene is slow, iterative work demanding expertise and artistic judgment. Large image models now light images
+    convincingly, suggesting a shortcut: let an image model light a rendered view of the unlit scene, then recover lights that
+    reproduce it. But the image model returns pixels, not lights.</p>
+  <p>We present <strong>AutoLight</strong>, a differentiable lighting optimizer that recovers local lights and global lighting in the renderer's
+    own light types, so artists can keep editing them. Because the target relights the scene's own frame, the view and geometry
+    stay largely unchanged, which makes single-image recovery practical. Since the renderer is not differentiable, we construct a
+    differentiable proxy in display space by measuring the renderer's response to light.</p>
+  <p>Gradient descent refines the light parameters but cannot create or remove a light, so we interleave this refinement with
+    inserting lights where illumination is missing and removing redundant ones. Reduction trades fidelity to the target against
+    light count, keeping the set compact instead of fitting the target's artifacts.</p>
+  <p>Across eight views of four scenes from a game in production, the recovered lights closely match ground-truth lighting and
+    reproduce AI-generated targets, in one to three minutes per view.</p>
+</div></section>
+
+<section id="video"><div class="wrap">
+  <h2>Video</h2>
+  <div class="video">
+    <video id="vid" controls preload="metadata" poster="assets/madrigal-1_gen_lights.webp"
+      src="assets/autolight_video_960.mp4"></video>
+  </div>
+  <div class="chapters">
+    <button data-t="0"><b>0:00</b>Overview</button>
+    <button data-t="21.7"><b>0:21</b>Optimization progress</button>
+    <button data-t="45.3"><b>0:45</b>Ground-truth targets</button>
+    <button data-t="113.9"><b>1:53</b>Generated targets</button>
+    <button data-t="182"><b>3:02</b>Second style</button>
+    <button data-t="200.2"><b>3:20</b>Unreal Engine</button>
+    <button data-t="219.5"><b>3:39</b>Robotics</button>
+  </div>
+</div></section>
+
+<section id="method"><div class="wrap">
+  <h2>Method overview</h2>
+  <figure class="pipe"><img src="assets/pipeline_2400.webp" width="2400" height="661" loading="lazy"
+    srcset="assets/pipeline_1200.webp 1200w, assets/pipeline_1800.webp 1800w, assets/pipeline_2400.webp 2400w, assets/pipeline_3600.webp 3600w"
+    sizes="(max-width: 1180px) calc(100vw - 40px), 1140px"
+    alt="Pipeline: the unlit scene and a target image; a differentiable proxy built from captures under basis lights; lighting optimization by insertion, refinement and reduction in cycles; editable local lights and global lighting as output."></figure>
+  <div class="steps">
+    <div class="step"><h3><em>1</em>A differentiable proxy</h3>
+      <p>We render the unlit scene under basis lights from many directions with the renderer itself. The measured response gives
+        a proxy that predicts the final frame, after the renderer's color transform, and is differentiable in every light
+        parameter.</p></div>
+    <div class="step"><h3><em>2</em>Insert, refine, reduce</h3>
+      <p>Gradient descent refines lights but cannot create or remove one. We insert lights where the target shows illumination
+        the current lights do not explain, refine them, then drop or merge redundant ones, in cycles.</p></div>
+    <div class="step"><h3><em>3</em>Native, editable lights</h3>
+      <p>Each reduction weighs fidelity to the target against the number of lights, so the result is a compact set of the
+        renderer's own point and spot lights plus global lighting, ready for an artist to edit.</p></div>
+  </div>
+</div></section>
+
+<section id="agent"><div class="wrap">
+  <h2>Comparison with an LLM agent</h2>
+  <p class="lede">An LLM agent (GPT-6 Astra, high reasoning effort) operates the game engine through MCP, with the same unlit
+    scene, camera and target, full engine control and up to 30 minutes per target.</p>
+  <div id="llm"></div>
+  <h3 class="sumhead">Averages over all test cases: LLM agent vs. <em>ours</em></h3>
+  <div class="summary">
+    <div><small>Light agreement</small><span>0.692 &nbsp;vs&nbsp; <em>0.915</em></span></div>
+    <div><small>Lights (ground truth 11.9)</small><span>17.3 &nbsp;vs&nbsp; <em>11.5</em></span></div>
+    <div><small>Time per target</small><span>29 min &nbsp;vs&nbsp; <em>1.3 min</em></span></div>
+    <div><small>Tokens per run</small><span>6.2 M &nbsp;vs&nbsp; <em>none</em></span></div>
+  </div>
+</div></section>
+
+<section id="extensions"><div class="wrap">
+  <h2>Extensions</h2>
+  <div class="exts">
+    <button class="step ext" type="button" data-group="Unreal Engine 5" data-first="cabin-1"><b>Unreal Engine 5</b><span>Our
+      method is not tied to one renderer: the proxy measures the renderer instead of reimplementing it. Besides Unity, where
+      the other results are made, we run it in Unreal Engine&nbsp;5, another widely used game engine. Only the few formulas
+      taken from the renderer change; the optimization stays the same.</span></button>
+    <button class="step ext" type="button" data-group="SceneSmith rooms" data-first="room-living"><b>SceneSmith rooms</b><span>SceneSmith
+      generates furnished rooms for robot simulation. We import a room into the game engine, let an image model light one
+      view, and run our method as on the game views. The lights are real lights in the room, so every view a robot sees is
+      lit consistently.</span></button>
+  </div>
+  <div id="ext"></div>
+</div></section>
+
+<section id="bibtex"><div class="wrap text">
+  <h2>BibTeX</h2>
+  <div class="code">
+  <button class="copy" id="copyBib" type="button" aria-label="Copy BibTeX" title="Copy"></button>
+<pre id="bib">@article{autolight2026,
+  title   = {AutoLight: Automating Scene Lighting from a Single Target Image},
+  author  = {Zeng, Yunfan and Cao, Luyan and Lin, Yiting and Chen, Tuo and Yan, Kai and Sander, Pedro V. and Wu, Kui},
+  journal = {arXiv preprint arXiv:2612.12511},
+  year    = {2026}
+}</pre>
+  </div>
+</div></section>
+
+<script>
+const A = n => `assets/${n}.webp`;
+const KIND = {gen:"generated", style2:"generated", gt:"ground truth"};
+function pills(group, onPick){
+  group.querySelectorAll(".pill").forEach(b => b.addEventListener("click", () => {
+    if (b.disabled) return;
+    group.querySelectorAll(".pill").forEach(x => x.setAttribute("aria-pressed", x === b));
+    onPick(b.dataset.v);
+  }));
+}
+const picked = g => g.querySelector(".pill[aria-pressed=true]").dataset.v;
+const press = (g, v) => g.querySelectorAll(".pill").forEach(x => x.setAttribute("aria-pressed", x.dataset.v === v));
+
+// ---- the drawer every comparison keeps its side images in: over its right edge, closed at first, opened by a tab.
+// label: the tab's word; what: the tab's tooltip ("Show <what>") ----
+const tile = (cls, name, tag) => `<div class="tile"><img class="${cls}" alt="${name}" loading="lazy"><span class="tag${tag ? " " + tag : ""}">${name}</span></div>`;
+const drawer = (label, what, tiles) => `<div class="drawer closed">
+  <button class="dtab" type="button" aria-expanded="false" data-what="${what}" title="Show ${what}" aria-label="Show ${what}"><svg
+    viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>${label}</span></button>
+  <div class="dtiles">${tiles}</div></div>`;
+function wireDrawer(host){
+  const tab = host.querySelector(".dtab"), d = host.querySelector(".drawer");
+  tab.onclick = () => {
+    const open = !d.classList.toggle("closed"), t = (open ? "Hide " : "Show ") + tab.dataset.what;
+    tab.setAttribute("aria-expanded", open); tab.title = t; tab.setAttribute("aria-label", t);
+  };
+}
+
+// ---- the results viewer: one component, used twice ----
+// scene: {slug, name, group?, lights?}; files: <slug>_unlit, <slug>_gen_{target,ours,lights,diff,view1,view2}
+// cfg.views: the drawer also holds two other views (the gallery); otherwise only the difference.
+// cfg.onPick(scene) runs on every selection; the returned function selects a scene by slug.
+function Viewer(host, cfg){
+  host.innerHTML = `
+    <div class="cmp"><img class="base" alt=""><img class="top" alt=""><div class="bar"></div><div class="knob">&#x2194;</div>
+      <input type="range" min="0" max="100" value="50" aria-label="Comparison slider">
+      <div class="seg l gl"><button class="pill" data-v="unlit">Unlit</button><button class="pill" data-v="target">Target</button></div>
+      <div class="seg r gr"><button class="pill" data-v="ours">Ours</button><button class="pill" data-v="lights">With lights</button></div>
+      <div class="chip" hidden></div>
+      ${cfg.views
+        ? drawer("More views", "the difference to the target and other views", tile("s0", "Difference to target") + tile("s1", "Other view 1") + tile("s2", "Other view 2"))
+        : drawer("Difference", "the difference to the target", tile("s0", "Difference to target"))}</div>
+    <div class="picker"><div class="strip"></div></div>`;
+  const q = s => host.querySelector(s), cmp = q(".cmp"), r = cmp.querySelector("input");
+  r.addEventListener("input", () => cmp.style.setProperty("--x", r.value + "%")); cmp.style.setProperty("--x", "50%");
+  const gl = q(".gl"), gr = q(".gr"), strip = q(".strip");
+  press(gl, cfg.left); press(gr, cfg.right);
+  let cur = cfg.scenes.find(s => s.slug === cfg.scene), lastGroup = null, row = strip;
+  const select = slug => {
+    cur = cfg.scenes.find(s => s.slug === slug);
+    strip.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.slug === slug));
+    draw();
+  };
+  cfg.scenes.forEach(s => {
+    if (s.group && s.group !== lastGroup){
+      const g = document.createElement("div"); g.className = "grp";
+      g.innerHTML = `<div class="glab">${s.group}</div><div class="grow"></div>`;
+      strip.appendChild(g); row = g.querySelector(".grow"); lastGroup = s.group;
+    }
+    const b = document.createElement("button");
+    b.innerHTML = `<img loading="lazy" src="${A(s.slug + '_thumb')}" alt=""><span>${s.name}</span>`;
+    b.dataset.slug = s.slug; b.setAttribute("aria-pressed", s === cur);
+    b.onclick = () => select(s.slug);
+    row.appendChild(b);
+  });
+  function draw(){
+    const pre = `${cur.slug}_gen_`, L = picked(gl), R = picked(gr);
+    cmp.querySelector(".base").src = L === "unlit" ? A(cur.slug + "_unlit") : A(pre + "target");
+    cmp.querySelector(".top").src = A(pre + R);
+    q(".s0").src = A(pre + "diff");
+    if (cfg.views){ q(".s1").src = A(pre + "view1"); q(".s2").src = A(pre + "view2"); }
+    const chip = q(".chip"); chip.innerHTML = cfg.stats ? cfg.stats(cur) : ""; chip.hidden = !chip.innerHTML;
+    if (cfg.onPick) cfg.onPick(cur);
+  }
+  [gl, gr].forEach(g => pills(g, draw));
+  wireDrawer(host);
+  draw();
+  return select;
+}
+
+// ---- main results: the eight game views, one generated target each (values from the paper's Table 1) ----
+const GEN = {"palace-1":[13,4.59,100],"palace-2":[18,1.85,123],"palace-3":[12,2.18,70],"palace-4":[12,4.32,100],
+  "madrigal-1":[10,7.83,72],"madrigal-2":[11,5.00,59],"storeroom":[13,1.24,56],"courtyard":[13,7.65,152]};
+const views = [["palace-1","Palace 1"],["palace-2","Palace 2"],["palace-3","Palace 3"],["palace-4","Palace 4"],
+  ["madrigal-1","Madrigal 1"],["madrigal-2","Madrigal 2"],["storeroom","Storeroom"],["courtyard","Courtyard"]]
+  .map(([slug, name]) => ({slug, name}));
+Viewer(document.getElementById("results"), {
+  scenes: views, scene: "madrigal-1", left: "unlit", right: "lights", views: true,
+  stats: s => { const g = GEN[s.slug]; return `<b>${g[0]}</b> lights &middot; image error <b>${g[1].toFixed(2)}</b>&times;10<sup>-3</sup> &middot; <b>${g[2]} s</b>`; }});
+
+// ---- extensions: Unreal Engine, and SceneSmith rooms imported into the game engine ----
+// The two cards above the figure name both extensions at once and choose between them; the card of the scene on show
+// is marked. lights: the recovered light count.
+const extCards = [...document.querySelectorAll("#extensions .ext")];
+const extSelect = Viewer(document.getElementById("ext"), {
+  scene: "cabin-1", left: "unlit", right: "lights", stats: s => `<b>${s.lights}</b> lights`,
+  onPick: s => extCards.forEach(c => c.setAttribute("aria-pressed", c.dataset.group === s.group)),
+  scenes: [
+    {slug:"cabin-1", name:"Cabin 1", group:"Unreal Engine 5", lights:23},
+    {slug:"cabin-2", name:"Cabin 2", group:"Unreal Engine 5", lights:11},
+    {slug:"room-living", name:"Living room", group:"SceneSmith rooms", lights:9},
+    {slug:"room-office", name:"Office", group:"SceneSmith rooms", lights:13},
+    {slug:"room-pottery", name:"Pottery store", group:"SceneSmith rooms", lights:12}]});
+extCards.forEach(c => c.onclick = () => extSelect(c.dataset.first));
+
+// ---- LLM agent: the runs the renderer rendered (values from the paper's agent table) ----
+// n: [lights, agreement or image error, time s] for the agent and ours
+const LLM = [
+  {slug:"madrigal-1", k:"gen", name:"Madrigal 1", agent:[42,9.15,1793],        ours:[10,7.83,72]},
+  {slug:"palace-4",   k:"gen", name:"Palace 4",   agent:[14,7.17,1782],        ours:[12,4.32,100]},
+  {slug:"madrigal-2", k:"gt",  name:"Madrigal 2", gt:19, agent:[32,.630,1758], ours:[18,.913,87]},
+  {slug:"palace-4",   k:"gt",  name:"Palace 4",   gt:14, agent:[14,.625,1797], ours:[13,.891,45]},
+  {slug:"storeroom",  k:"gt",  name:"Storeroom",  gt:9,  agent:[10,.830,1776], ours:[9,.962,46]}];
+(function(host){
+  host.innerHTML = `
+    <div class="viewer llm">
+      <div class="cmp"><img class="base" alt=""><img class="top" alt=""><div class="bar"></div><div class="knob">&#x2194;</div>
+        <span class="tag l"></span><span class="tag r"></span><input type="range" min="0" max="100" value="50" aria-label="Comparison slider">
+        <div class="seg t gm"><button class="pill" data-v="render">Renders</button><button class="pill" data-v="lights">With lights</button><button class="pill" data-v="diff">Difference to target</button></div>
+        ${drawer("Inputs", "the unlit scene and target", tile("u", "Unlit scene") + tile("t", "Target", "tt"))}</div>
+    </div>
+    <div class="picker"><div class="strip"></div></div>`;
+  const q = s => host.querySelector(s), cmp = q(".cmp"), r = cmp.querySelector("input"), gm = q(".gm"), strip = q(".strip");
+  r.addEventListener("input", () => cmp.style.setProperty("--x", r.value + "%")); cmp.style.setProperty("--x", "50%");
+  press(gm, "lights");
+  let cur = LLM[0];
+  LLM.forEach(s => {
+    const b = document.createElement("button");
+    b.innerHTML = `<img loading="lazy" src="${A('llm_' + s.slug + '_' + s.k + '_thumb')}" alt=""><span>${s.name}<small>${KIND[s.k]}</small></span>`;
+    b.setAttribute("aria-pressed", s === cur);
+    b.onclick = () => { cur = s; strip.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); };
+    strip.appendChild(b);
+  });
+  const fmt = (who, n, gt) => `${who}<small><b>${n[0]}</b> lights &middot; ` +
+    (gt ? `agreement <b>${n[1].toFixed(3)}</b>` : `error <b>${n[1].toFixed(2)}</b>&times;10<sup>-3</sup>`) +
+    ` &middot; <b>${n[2]} s</b></small>`;
+  function draw(){
+    const m = picked(gm), pre = `${cur.slug}_${cur.k}_`, lp = `llm_${pre}`, gt = cur.k === "gt";
+    q("img.u").src = A(cur.slug + "_unlit"); q("img.t").src = A(pre + "target");
+    q(".tt").textContent = gt ? `Target (${cur.gt} lights)` : "Target";
+    cmp.querySelector(".base").src = A(lp + {render:"agent", lights:"agent_lights", diff:"agent_diff"}[m]);
+    cmp.querySelector(".top").src = A(m === "diff" ? lp + "ours_diff" : pre + (m === "lights" ? "lights" : "ours"));
+    cmp.querySelector(".tag.l").innerHTML = fmt("LLM agent", cur.agent, gt); cmp.querySelector(".tag.r").innerHTML = fmt("Ours", cur.ours, gt);
+  }
+  pills(gm, draw);
+  wireDrawer(host);
+  draw();
+})(document.getElementById("llm"));
+
+// ---- video chapters, BibTeX ----
+const vid = document.getElementById("vid");
+document.querySelectorAll(".chapters button").forEach(b => b.addEventListener("click", () => { vid.currentTime = +b.dataset.t; vid.play(); }));
+const ICON_COPY = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+const ICON_DONE = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+const copyBtn = document.getElementById("copyBib");
+copyBtn.innerHTML = ICON_COPY;
+copyBtn.onclick = () => navigator.clipboard.writeText(document.getElementById("bib").textContent).then(() => {
+  copyBtn.innerHTML = ICON_DONE; copyBtn.classList.add("done"); copyBtn.title = "Copied";
+  setTimeout(() => { copyBtn.innerHTML = ICON_COPY; copyBtn.classList.remove("done"); copyBtn.title = "Copy"; }, 1500);
+});
+</script>
+</body>
+</html>
